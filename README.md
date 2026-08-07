@@ -1,30 +1,44 @@
-使用SwiftUI打造的天氣地圖App；結合 OpenWeather API 與 Gemini提供即時天氣資訊與智慧生活建議。
+本專案為整合 **iOS (SwiftUI + MapKit)** 與 **FastAPI 後端** 的天氣地圖與旅程規劃 App。結合OpenWeather API、中央氣象署資訊及語言模型，提供氣象防災圖層、穿搭/天氣建議與行程規劃管理。
 
-- **濕度地圖**：自動查詢台灣主要城市天氣，並以深淺不同的藍色覆蓋層直觀呈現各地濕度。
-- **AI氣象建議**：長按地圖任意位置，即可取得該座標的即時天氣，並透過 Gemini AI 自動產生生活與穿搭建議。
-- **即時定位服務**：自動定位當前位置並提供精準的天氣資訊。
-- **多國語言支援**：支援語言切換，提供在地化的使用體驗。
+---
 
+### 功能
 
-在開始之前，請確保您的 Mac 環境已具備以下條件：
-- **作業系統**：建議使用macOS
-- **開發工具**：請至 Mac App Store 下載並安裝 **Xcode 15.0** 或更新版本。
-- **開發者帳號**：需具備 Apple ID 以便在 Xcode 中設定憑證。
+1. **氣象與防災地圖**
+   * **濕度地圖**：22個縣市即時濕度，動態渲染行政區覆蓋層。
+   * **即時圖磚**：OpenWeather降雨及雲層半透明氣象圖磚。
+   * **地震警告**：串接中央氣象署API，標記震央並發送iOS警報通知。
+   * **颱風路徑**：繪製颱風預測路徑。
 
-## 開始使用 (在 Mac 上執行)
+2. **語言模型穿搭與天氣建議**
+   * 生成簡短的生活與穿搭指南。
 
-1. 將專案下載下來：
-   ```bash
-   git clone https://github.com/YuTzu2003/WeatherMap_iOS.git
-   cd WeatherMap
-   ```
-2. 雙擊 `WeatherMap.xcodeproj`，以 Xcode 開啟專案。
-3. 設定 API Keys：
-   - 在左側導覽列找到並開啟 `WeatherMap/APIConfig.swift`。
-   - 填入您的 **OpenWeather API Key** 與 **Gemini API Key**。
-   - （可選）您可以依需求修改使用的 Gemini 模型名稱。
-4. 設定開發者帳號：
-   - 點擊左側專案根目錄 (WeatherMap)。
-   - 切換至 **Signing & Capabilities** 頁籤。
-   - 在 **Team** 下拉選單中選擇您的 Apple ID。
-5. 選擇 iOS 17 或更新版本的模擬器或實體裝置，並點擊左上角執行Run按鈕或按 `Cmd + R`。
+3. **旅程管理與行程規劃**
+   * 行程表管理、自訂景點拜訪順序、自動抓取該地標位置天氣並由LLM產出行程建議。
+   * 支援**行事曆同步**與**分享行程**。
+---
+
+### 執行專案
+
+#### FastAPI
+* **環境準備**：確保Windows已安裝並啟動 **SQL Server**，且已建立名為 `WeatherTravel` 的資料庫。
+* **安裝套件**：
+  ```bash
+  pip install -r requirements.txt
+  # 或使用 uv
+  uv sync
+  ```
+* **資料庫連線設定**：確認 [app/database.py](file:///D:/others/WeatherMap/app/database.py) 的 `SERVER`、`DATABASE` 等連線設定正確。
+* **啟動後端服務**：
+  ```bash
+  uvicorn app.api:app --host 0.0.0.0 --port 8000
+  ```
+
+#### API Config 建置
+* **開啟專案**：在 macOS上使用Xcode開啟 [WeatherMap.xcodeproj](file:///D:/others/WeatherMap/WeatherMap.xcodeproj)。
+* **API 與後端配置**：
+  編輯 [WeatherMap/APIConfig.swift](file:///D:/others/WeatherMap/WeatherMap/APIConfig.swift) 並填入對應的資訊：
+  * `backendBaseURL`：填入後端主機的實體 IP。
+  * `openWeatherAPIKey`：OpenWeather API 金鑰。
+  * `cwaAPIKey`：中央氣象署授權碼。
+  * `travelAIBaseURL` 與 `travelAIModelName`：AI 模型服務網址與名稱。

@@ -20,7 +20,7 @@ final class WeatherViewModel: ObservableObject { // 管理天氣地圖所需的�
     @Published var errorMessage: String? // 儲存可顯示給使用者的錯誤訊息。
     @Published var cwaStatusMessage: String? // 儲存中央氣象署授權碼或資料載入狀態。
     private let weatherService = OpenWeatherService() // 建立 OpenWeather 服務。
-    private let geminiService = GeminiService() // 建立 Gemini 服務。
+    private let geminiService = TravelAIService()
     private let cwaService = CWAService() // 建立中央氣象署地震與颱風服務。
     private var geminiCache: [String: String] = [:] // 快取已產生的 Gemini 建議避免同一天氣重複呼叫。
     var localizer: Localizer { Localizer(language: language) } // 依目前語言建立文字查詢工具。
@@ -91,7 +91,6 @@ final class WeatherViewModel: ObservableObject { // 管理天氣地圖所需的�
         } // 結束目前位置天氣錯誤處理。
     } // 結束目前位置天氣查詢函式。
     func requestCurrentLocationExplanation(for detail: DetailWeather) async { // 為目前定位位置的天氣產生簡短 Gemini 說明。
-        guard APIConfig.hasGeminiKey else { currentLocationExplanation = localizer.text(.missingGeminiKey); return } // 未設定 Gemini 金鑰時顯示設定提示。
         let cacheKey = "\(String(format: "%.3f", detail.coordinate.latitude)),\(String(format: "%.3f", detail.coordinate.longitude))-\(detail.response.main.temp)-\(detail.response.main.humidity)-\(language.rawValue)" // 以位置、天氣與語言建立快取鍵值。
         if let cached = geminiCache[cacheKey] { currentLocationExplanation = cached; return } // 已有相同定位天氣說明時直接使用快取且不發送 API 請求。
         isLoadingGemini = true // 顯示目前位置天氣說明正在產生。

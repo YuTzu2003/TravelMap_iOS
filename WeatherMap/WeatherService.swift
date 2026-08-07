@@ -15,6 +15,13 @@ enum ServiceError: LocalizedError { // 定義服務層可能發生的錯誤。
     } // 結束錯誤說明屬性。
 } // 結束服務錯誤定義。
 struct OpenWeatherService { // 封裝 OpenWeather API 呼叫流程。
+    private struct ForecastResponse: Decodable {
+        struct Item: Decodable {
+            let dt: TimeInterval; let main: WeatherMain; let weather: [ForecastCondition]; let wind: WeatherWind; let pop: Double?
+        }
+        struct ForecastCondition: Decodable { let id: Int; let description: String }
+        let list: [Item]
+    }
     func weather(latitude: Double, longitude: Double, language: AppLanguage) async throws -> WeatherResponse { // 依座標取得目前天氣。
         var components = URLComponents(string: "https://api.openweathermap.org/data/2.5/weather") // 建立目前天氣 API 網址元件。
         components?.queryItems = [URLQueryItem(name: "lat", value: String(latitude)), URLQueryItem(name: "lon", value: String(longitude)), URLQueryItem(name: "appid", value: APIConfig.openWeatherAPIKey), URLQueryItem(name: "units", value: "metric"), URLQueryItem(name: "lang", value: language == .traditionalChinese ? "zh_tw" : "en")] // 加入座標、金鑰、公制單位與語言查詢參數。
@@ -27,49 +34,72 @@ struct OpenWeatherService { // 封裝 OpenWeather API 呼叫流程。
         } // 結束狀態碼檢查。
         return try JSONDecoder().decode(WeatherResponse.self, from: data) // 解碼並回傳目前天氣資料。
     } // 結束目前天氣查詢函式。
+    func forecast(latitude: Double, longitude: Double, target: Date, language: AppLanguage) async throws -> WeatherSnapshotPayload {
+        var components = URLComponents(string: "https://api.openweathermap.org/data/2.5/forecast")
+        components?.queryItems = [URLQueryItem(name: "lat", value: String(latitude)), URLQueryItem(name: "lon", value: String(longitude)), URLQueryItem(name: "appid", value: APIConfig.openWeatherAPIKey), URLQueryItem(name: "units", value: "metric"), URLQueryItem(name: "lang", value: language == .traditionalChinese ? "zh_tw" : "en")]
+        guard let url = components?.url else { throw ServiceError.invalidURL }
+        let (data, response) = try await URLSession.shared.data(from: url)
+        guard let http = response as? HTTPURLResponse, 200...299 ~= http.statusCode else { throw ServiceError.invalidResponse }
+        let forecast = try JSONDecoder().decode(ForecastResponse.self, from: data)
+        guard let item = forecast.list.min(by: { abs($0.dt - target.timeIntervalSince1970) < abs($1.dt - target.timeIntervalSince1970) }) else { throw ServiceError.serverMessage("該日期超出 OpenWeather 可預報範圍") }
+        let formatter = ISO8601DateFormatter(); formatter.formatOptions = [.withInternetDateTime]
+        return WeatherSnapshotPayload(forecastTargetTime: formatter.string(from: target), temperature: item.main.temp, feelsLike: item.main.feelsLike, humidity: item.main.humidity, rainProbability: (item.pop ?? 0) * 100, windSpeed: item.wind.speed, weatherDescription: item.weather.first?.description, weatherCode: item.weather.first?.id)
+    }
 } // 結束 OpenWeather 服務。
-struct GeminiService { // 封裝 Gemini generateContent API 呼叫流程。
+struct TravelAIService {
+    func travelAdvice(tripName: String, date: String, locations: [TripLocation], weather: [WeatherSnapshotPayload]) async throws -> AdvicePayload {
+        let locationText = locations.map { "#\($0.visitOrder) \($0.placeName) \($0.arrivalTime ?? "")-\($0.departureTime ?? "")，交通：\($0.transportType ?? "未指定")，地址：\($0.address ?? "")" }.joined(separator: "\n")
+        let weatherText = zip(locations, weather).map { place, item in "\(place.placeName)：\(item.weatherDescription ?? "未知")，\(item.temperature.map { String(format: "%.1f°C", $0) } ?? "--")，體感\(item.feelsLike.map { String(format: "%.1f°C", $0) } ?? "--")，濕度\(item.humidity.map(String.init) ?? "--")%，降雨\(item.rainProbability.map { String(format: "%.0f%%", $0) } ?? "--")，風速\(item.windSpeed.map { String(format: "%.1fm/s", $0) } ?? "--")" }.joined(separator: "\n")
+        let prompt = "你是台灣智慧旅遊助理。只回傳JSON。weather_summary只整理溫度範圍、最高降雨機率與明顯強風，不寫景點、不寒暄、不加標題，最多32個中文字且必須是完整句。outfit_advice、packing_advice、warning_advice依景點時間與天氣各給一個完整建議，每項最多40個中文字。必須包含 weather_summary、outfit_advice、packing_advice、warning_advice。旅程：\(tripName)，日期：\(date)\n行程：\n\(locationText)\n天氣：\n\(weatherText)"
+        let fields = ["weather_summary", "outfit_advice", "packing_advice", "warning_advice"]
+        let properties = Dictionary(uniqueKeysWithValues: fields.map { ($0, ["type": "string"]) })
+        let schema: [String: Any] = ["type": "object", "properties": properties, "required": fields]
+        if let text = try? await generate(prompt: prompt, format: schema), let decoded = decodeAdvice(text) { return limited(decoded) }
+        return limited(fallbackTravelAdvice(locations: locations, weather: weather))
+    }
+    private func decodeAdvice(_ text: String) -> AdvicePayload? {
+        var cleaned = text.replacingOccurrences(of: "```json", with: "").replacingOccurrences(of: "```JSON", with: "").replacingOccurrences(of: "```", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if let start = cleaned.firstIndex(of: "{"), let end = cleaned.lastIndex(of: "}"), start <= end { cleaned = String(cleaned[start...end]) }
+        guard let data = cleaned.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(AdvicePayload.self, from: data)
+    }
+    private func fallbackTravelAdvice(locations: [TripLocation], weather: [WeatherSnapshotPayload]) -> AdvicePayload {
+        let temperatures = weather.compactMap(\.temperature), rain = weather.compactMap(\.rainProbability).max() ?? 0, humidity = weather.compactMap(\.humidity).max() ?? 0, wind = weather.compactMap(\.windSpeed).max() ?? 0
+        let low = temperatures.min() ?? 22, high = temperatures.max() ?? 26
+        let descriptions = Array(Set(weather.compactMap(\.weatherDescription))).joined(separator: "、")
+        let names = locations.map(\.placeName).joined(separator: "、")
+        let outfit: String
+        if low < 15 { outfit = "建議穿保暖外套與長褲，早晚可加圍巾。" } else if high >= 30 { outfit = "建議穿透氣短袖與輕薄下著，並做好防曬。" } else if rain >= 40 { outfit = "建議洋蔥式穿搭並選擇快乾、防潑水外層。" } else { outfit = "建議穿透氣上衣搭配薄外套，方便依體感增減。" }
+        let packing = [rain >= 30 ? "折傘或輕便雨衣" : "防曬用品", high >= 28 ? "水壺" : "薄外套", "行動電源"].joined(separator: "、") + "。"
+        let warning = [rain >= 50 ? "降雨機率偏高，戶外景點留意濕滑。" : "出發前再次確認即時天氣。", humidity >= 80 ? "濕度偏高，注意補水與休息。" : nil, wind >= 8 ? "風勢較強，避免攜帶不穩固物品。" : nil].compactMap { $0 }.joined(separator: "")
+        _ = names; _ = descriptions
+        let windText = wind >= 8 ? "，風勢偏強" : ""
+        return AdvicePayload(weatherSummary: "\(Int(low.rounded()))至\(Int(high.rounded()))°C，降雨最高\(Int(rain.rounded()))%\(windText)。", outfitAdvice: outfit, packingAdvice: packing, warningAdvice: warning)
+    }
     func advice(for weather: WeatherResponse, language: AppLanguage) async throws -> String { // 將目前定位位置的天氣資料轉成一句簡短說明。
         let outputLanguage = language == .traditionalChinese ? "繁體中文" : "English" // 決定 Gemini 回覆所使用的語言。
         let prompt = "請使用\(outputLanguage)為使用者目前定位位置寫一句天氣說明並加入具體衣服穿搭建議。繁體中文總長30到40個字，英文20到28個單字，不要標題、條列或 Markdown。地點：\(weather.name)，天氣：\(weather.weather.first?.description ?? "")，溫度：\(weather.main.temp)°C，體感：\(weather.main.feelsLike)°C，濕度：\(weather.main.humidity)%，風速：\(weather.wind.speed)m/s。" // 建立同時包含天氣與穿搭且限制三十至四十字的提示詞。
-        let body: [String: Any] = ["contents": [["parts": [["text": prompt]]]], "generationConfig": ["temperature": 0.35, "maxOutputTokens": 100]] // 保留足夠輸出上限讓完整穿搭建議不被截斷。
-        let models = [APIConfig.geminiModelName, APIConfig.geminiFallbackModelName] // 建立主要模型與輕量備援模型的嘗試順序。
-        var lastError: Error = ServiceError.invalidResponse // 保存所有重試完成後要回傳的最後錯誤。
-        for model in models { // 依序嘗試主要與備援 Gemini 模型。
-            for attempt in 0..<3 { // 每個模型最多執行三次有限重試。
-                do { return try await generate(model: model, body: body) } // 成功時立即回傳 Gemini 建議。
-                catch ServiceError.httpStatus(let status, _) where status == 503 || status == 429 { // 僅對容量不足或速率限制進行重試。
-                    lastError = ServiceError.httpStatus(status, "Gemini 暫時忙碌") // 保存可供最後回報的簡短錯誤。
-                    guard attempt < 2 else { break } // 最後一次失敗時改試下一個模型。
-                    try? await Task.sleep(for: .seconds(pow(2.0, Double(attempt)))) // 以一秒與兩秒的指數退避降低連續請求壓力。
-                } catch { // 捕捉不適合重試的金鑰、請求或解析錯誤。
-                    throw error // 直接回傳明確錯誤避免無效重試。
-                } // 結束單次 Gemini 錯誤處理。
-            } // 結束單一模型重試迴圈。
-        } // 結束模型備援迴圈。
-        throw lastError // 所有模型皆暫時無法使用時回傳最後錯誤。
+        return String(try await generate(prompt: prompt, format: nil).trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
     } // 結束 Gemini 建議函式。
-    private func generate(model: String, body: [String: Any]) async throws -> String { // 使用指定模型執行一次 Gemini generateContent 請求。
-        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else { throw ServiceError.invalidURL } // 建立符合官方格式的 Gemini 模型網址。
-        var request = URLRequest(url: url) // 建立 Gemini 網路請求。
+    private func generate(prompt: String, format: [String: Any]?) async throws -> String {
+        var request = URLRequest(url: APIConfig.travelAIBaseURL.appending(path: "api/generate"))
         request.httpMethod = "POST" // 指定以 POST 傳送內容。
         request.setValue("application/json", forHTTPHeaderField: "Content-Type") // 告知伺服器請求內容為 JSON。
-        request.setValue(APIConfig.geminiAPIKey, forHTTPHeaderField: "x-goog-api-key") // 依官方建議以標頭傳送 Gemini API 金鑰。
-        request.timeoutInterval = 25 // 限制單次請求等待時間避免面板長時間停留在載入狀態。
-        request.httpBody = try JSONSerialization.data(withJSONObject: body) // 將請求字典序列化為 JSON 資料。
+        request.timeoutInterval = 120
+        var body: [String: Any] = ["model": APIConfig.travelAIModelName, "prompt": prompt, "stream": false, "options": ["temperature": 0.25, "num_predict": 700]]
+        if let format { body["format"] = format }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await URLSession.shared.data(for: request) // 非同步傳送請求並取得回應。
         guard let http = response as? HTTPURLResponse else { throw ServiceError.invalidResponse } // 確認回應為 HTTP 回應。
         guard (200...299).contains(http.statusCode) else { // 檢查 Gemini 是否成功處理請求。
             let message = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)" // 將 Gemini 錯誤內容轉成文字。
             throw ServiceError.httpStatus(http.statusCode, message) // 將狀態碼保留供重試策略判斷。
         } // 結束狀態碼檢查。
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] // 將 Gemini 回應解析為字典。
-        let candidates = json?["candidates"] as? [[String: Any]] // 取得候選回答陣列。
-        let content = candidates?.first?["content"] as? [String: Any] // 取得第一個候選回答內容。
-        let parts = content?["parts"] as? [[String: Any]] // 取得回答的文字片段。
-        guard let text = parts?.compactMap({ $0["text"] as? String }).joined(separator: "\n"), !text.isEmpty else { throw ServiceError.invalidResponse } // 合併並確認 Gemini 回覆文字存在。
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard let text = json?["response"] as? String, !text.isEmpty else { throw ServiceError.invalidResponse }
         return text // 回傳 Gemini 產生的天氣建議。
     } // 結束單次 Gemini 生成函式。
+    private func limited(_ value: AdvicePayload) -> AdvicePayload { AdvicePayload(weatherSummary: String(value.weatherSummary.prefix(32)), outfitAdvice: String(value.outfitAdvice.prefix(40)), packingAdvice: String(value.packingAdvice.prefix(40)), warningAdvice: String(value.warningAdvice.prefix(40))) }
 } // 結束 Gemini 服務。
 struct CWAService { // 封裝中央氣象署地震與颱風開放資料 API。
     func earthquakes() async throws -> [EarthquakeEvent] { // 取得最近的顯著有感地震報告。

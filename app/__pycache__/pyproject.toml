@@ -1,0 +1,25 @@
+[project]
+name = "weathermap"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "YuTzu2003", email = "chia0230999@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "bcrypt==4.3.0",
+    "fastapi==0.116.1",
+    "httpx==0.28.1",
+    "pyjwt==2.10.1",
+    "pyodbc==5.2.0",
+    "sqlalchemy==2.0.41",
+    "uvicorn[standard]==0.35.0",
+]
+
+[project.scripts]
+weathermap = "weathermap:main"
+
+[build-system]
+requires = ["uv_build>=0.12.1,<0.13.0"]
+build-backend = "uv_build"

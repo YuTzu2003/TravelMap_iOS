@@ -20,6 +20,39 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate { //
         let request = UNNotificationRequest(identifier: "earthquake-\(earthquake.id)", content: content, trigger: nil) // 建立立即顯示且可避免重複的通知請求。
         try? await UNUserNotificationCenter.current().add(request) // 將地震通知交給系統排程顯示。
     } // 結束新地震通知函式。
+    func scheduleTravelAdvice(tripDayID: Int, tripName: String, tripDate: String, advice: AdvicePayload) async throws {
+        await requestAuthorization()
+        let identifier = "travel-advice-\(tripDayID)"
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [identifier])
+        let content = UNMutableNotificationContent()
+        content.title = "\(tripName)・今日穿搭與行程提醒"
+        content.subtitle = advice.weatherSummary
+        content.body = "穿搭：\(advice.outfitAdvice)\n攜帶：\(advice.packingAdvice)\n注意：\(advice.warningAdvice)"
+        content.sound = .default
+        content.userInfo = ["tripDayID": tripDayID]
+        let dateFormatter = DateFormatter(); dateFormatter.locale = Locale(identifier: "en_US_POSIX"); dateFormatter.timeZone = .current; dateFormatter.dateFormat = "yyyy-MM-dd"
+        guard let date = dateFormatter.date(from: tripDate) else { throw ServiceError.serverMessage("旅遊日期格式錯誤") }
+        let calendar = Calendar.current
+        let todayStart = calendar.startOfDay(for: Date()), targetStart = calendar.startOfDay(for: date)
+        let trigger: UNNotificationTrigger?
+        if targetStart <= todayStart {
+            trigger = UNTimeIntervalNotificationTrigger(timeInterval: 2, repeats: false)
+        } else {
+            var components = calendar.dateComponents([.year, .month, .day], from: date); components.hour = 7; components.minute = 0
+            trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+        }
+        try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
+    }
+    func scheduleTravelFallback(tripDayID: Int, tripName: String, tripDate: String) async {
+        let identifier = "travel-advice-\(tripDayID)"
+        let pending = await UNUserNotificationCenter.current().pendingNotificationRequests()
+        guard !pending.contains(where: { $0.identifier == identifier }) else { return }
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "yyyy-MM-dd"
+        guard let date = formatter.date(from: tripDate), Calendar.current.startOfDay(for: date) >= Calendar.current.startOfDay(for: Date()) else { return }
+        let content = UNMutableNotificationContent(); content.title = "今天是\(tripName)"; content.body = "出發前查看今日景點天氣與穿搭建議，記得攜帶行程需要的物品。"; content.sound = .default
+        var components = Calendar.current.dateComponents([.year,.month,.day], from: date); components.hour = 7
+        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier, content: content, trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: false)))
+    }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { // 決定 App 正在前景時如何呈現新地震通知。
         return [.banner, .sound, .badge, .list] // 在前景同樣顯示橫幅、聲音、通知中心項目與角標。
     } // 結束前景地震通知呈現設定。
