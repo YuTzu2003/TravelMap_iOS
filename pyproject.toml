@@ -1,0 +1,21 @@
+[project]
+name = "weathermap"
+version = "0.1.0"
+description = "TravelMap FastAPI backend"
+readme = "README.md"
+authors = [
+    { name = "YuTzu2003", email = "chia0230999@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "bcrypt==4.3.0",
+    "fastapi==0.116.1",
+    "pyjwt==2.10.1",
+    "pyodbc==5.2.0",
+    "sqlalchemy==2.0.41",
+    "uvicorn[standard]==0.35.0",
+]
+
+[tool.uv]
+# 後端以 `uvicorn app.api:app` 啟動，不需要額外封裝成 Python 套件。
+package = false

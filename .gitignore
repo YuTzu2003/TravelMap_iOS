@@ -1,0 +1,11 @@
+.DS_Store
+xcuserdata/
+*.xcuserstate
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.env
+CODE_GUIDE.md
+.venv/
+*.pptx
