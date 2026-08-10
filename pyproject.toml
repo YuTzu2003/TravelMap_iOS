@@ -17,5 +17,4 @@ dependencies = [
 ]
 
 [tool.uv]
-# 後端以 `uvicorn app.api:app` 啟動，不需要額外封裝成 Python 套件。
 package = false
