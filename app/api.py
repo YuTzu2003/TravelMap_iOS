@@ -19,14 +19,9 @@ JWT_ALGORITHM = "HS256"
 
 # MARK: - Request models
 class RegisterRequest(BaseModel):
-    username: str = Field(
-        min_length=3,
-        max_length=100,
-        pattern=r"^[A-Za-z0-9_.-]+$",
-    )
+    username: str = Field(min_length=3,max_length=100,pattern=r"^[A-Za-z0-9_.-]+$",)
     password: str = Field(min_length=8, max_length=72)
     display_name: str = Field(min_length=1, max_length=100)
-
 
 class LoginRequest(BaseModel):
     username: str
@@ -91,7 +86,6 @@ class AdviceWrite(BaseModel):
     warning_advice: str | None = None
     schedule_advice: str | None = None
     transport_advice: str | None = None
-
 
 # MARK: - Helpers
 def uuid_text(value: UUID | str) -> str:
@@ -159,7 +153,6 @@ def owned_location(db: Session,location_id: UUID | str,user_id: UUID | str,):
     if not item:
         raise HTTPException(status_code=404, detail="Location not found")
     return row_dict(item)
-
 
 # MARK: - Health check
 @app.get("/")
@@ -244,10 +237,7 @@ def login(body: LoginRequest, db: Session = Depends(get_db)):
 
 
 @app.get("/users/me")
-def get_profile(
-    user_id: UUID = Depends(current_user),
-    db: Session = Depends(get_db),
-):
+def get_profile(user_id: UUID = Depends(current_user),db: Session = Depends(get_db),):
     user = db.execute(
         text(
             "SELECT UserID,Username,DisplayName,CreatedAt "
@@ -266,11 +256,7 @@ def get_profile(
 
 
 @app.put("/users/me/password", status_code=status.HTTP_204_NO_CONTENT)
-def change_password(
-    body: PasswordChangeRequest,
-    user_id: UUID = Depends(current_user),
-    db: Session = Depends(get_db),
-):
+def change_password(body: PasswordChangeRequest,user_id: UUID = Depends(current_user),db: Session = Depends(get_db),):
     user = db.execute(
         text(
             "SELECT PasswordHash FROM Users "
